@@ -1,5 +1,9 @@
 from uuid import UUID
-from fastapi import APIRouter, HTTPException, Query, status
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from db.session import get_db
 from schemas.book import BookCreate, BookRead, BookStatus
 from services import book_service
 
@@ -11,17 +15,26 @@ async def get_books(
     status_filter: BookStatus | None = Query(default=None, alias="status"),
     author: str | None = None,
     sort_by: str | None = Query(default=None, pattern="^(title|release_year)$"),
+    limit: int = Query(default=10, ge=1, le=100),
+    cursor: UUID | None = None,
+    db: AsyncSession = Depends(get_db),
 ):
     return await book_service.get_books(
+        db=db,
         status=status_filter,
         author=author,
         sort_by=sort_by,
+        limit=limit,
+        cursor=cursor,
     )
 
 
 @router.get("/{book_id}", response_model=BookRead, status_code=status.HTTP_200_OK)
-async def get_book(book_id: UUID):
-    book = await book_service.get_book(book_id)
+async def get_book(
+    book_id: UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    book = await book_service.get_book(db, book_id)
 
     if book is None:
         raise HTTPException(
@@ -33,11 +46,17 @@ async def get_book(book_id: UUID):
 
 
 @router.post("/", response_model=BookRead, status_code=status.HTTP_201_CREATED)
-async def create_book(book: BookCreate):
-    return await book_service.create_book(book)
+async def create_book(
+    book: BookCreate,
+    db: AsyncSession = Depends(get_db),
+):
+    return await book_service.create_book(db, book)
 
 
 @router.delete("/{book_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_book(book_id: UUID):
-    await book_service.delete_book(book_id)
+async def delete_book(
+    book_id: UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    await book_service.delete_book(db, book_id)
     return None

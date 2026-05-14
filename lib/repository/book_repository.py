@@ -1,28 +1,59 @@
-from typing import Any
 from uuid import UUID
-from models.book_storage import books
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from models.book import Book
+from schemas.book import BookCreate, BookStatus
 
 
-async def get_all_books() -> list[dict[str, Any]]:
-    return books
+async def get_books(
+    db: AsyncSession,
+    status: BookStatus | None = None,
+    author: str | None = None,
+    sort_by: str | None = None,
+    limit: int = 10,
+    cursor: UUID | None = None,
+):
+    query = select(Book)
+
+    if status is not None:
+        query = query.where(Book.status == status)
+
+    if author is not None:
+        query = query.where(Book.author.ilike(author))
+
+    if cursor is not None:
+        query = query.where(Book.id > cursor)
+
+    if sort_by == "title":
+        query = query.order_by(Book.title.asc(), Book.id.asc())
+    elif sort_by == "release_year":
+        query = query.order_by(Book.release_year.asc(), Book.id.asc())
+    else:
+        query = query.order_by(Book.id.asc())
+
+    query = query.limit(limit)
+
+    result = await db.execute(query)
+    return result.scalars().all()
 
 
-async def get_book_by_id(book_id: UUID) -> dict[str, Any] | None:
-    for book in books:
-        if book["id"] == book_id:
-            return book
-    return None
+async def get_book_by_id(db: AsyncSession, book_id: UUID):
+    result = await db.execute(select(Book).where(Book.id == book_id))
+    return result.scalar_one_or_none()
 
 
-async def add_book(book: dict[str, Any]) -> dict[str, Any]:
-    books.append(book)
+async def create_book(db: AsyncSession, book_data: BookCreate):
+    book = Book(**book_data.model_dump())
+
+    db.add(book)
+    await db.commit()
+    await db.refresh(book)
+
     return book
 
 
-async def delete_book(book_id: UUID) -> None:
-    global books
-    books[:] = [book for book in books if book["id"] != book_id]
-
-
-async def clear_books() -> None:
-    books.clear()
+async def delete_book(db: AsyncSession, book_id: UUID) -> None:
+    await db.execute(delete(Book).where(Book.id == book_id))
+    await db.commit()

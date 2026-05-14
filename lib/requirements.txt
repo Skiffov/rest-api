@@ -2,3 +2,12 @@ fastapi
 uvicorn
 pytest
 httpx
+fastapi
+uvicorn
+sqlalchemy
+asyncpg
+pydantic
+pydantic-settings
+pytest
+httpx
+pytest-asyncio
