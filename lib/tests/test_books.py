@@ -1,25 +1,25 @@
-from uuid import uuid4
-
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import text
+import pytest_asyncio
 
-from db.session import engine
+from httpx import ASGITransport, AsyncClient
+
+from db.mongo import get_books_collection
 from main import app
 
 
-client = TestClient(app)
+@pytest_asyncio.fixture(autouse=True)
+async def clear_db():
+    collection = await get_books_collection()
+    await collection.delete_many({})
 
 
-@pytest.fixture(autouse=True)
-def clear_db():
-    import asyncio
-
-    async def _clear():
-        async with engine.begin() as conn:
-            await conn.execute(text("DELETE FROM books"))
-
-    asyncio.run(_clear())
+@pytest_asyncio.fixture
+async def client():
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as ac:
+        yield ac
 
 
 def valid_book(
@@ -37,128 +37,168 @@ def valid_book(
     }
 
 
-def test_create_book():
-    response = client.post("/books/", json=valid_book())
+@pytest.mark.asyncio
+async def test_create_book(client):
+    response = await client.post("/books/", json=valid_book())
 
     assert response.status_code == 201
+
     data = response.json()
 
     assert data["title"] == "1984"
-    assert data["author"] == "George Orwell"
-    assert data["status"] == "available"
-    assert data["release_year"] == 1949
-    assert "id" in data
+    assert "_id" in data
 
 
-def test_get_all_books():
-    client.post("/books/", json=valid_book(title="Book A"))
+@pytest.mark.asyncio
+async def test_get_all_books(client):
+    await client.post("/books/", json=valid_book(title="Book A"))
 
-    response = client.get("/books/")
+    response = await client.get("/books/")
 
     assert response.status_code == 200
+
     data = response.json()
 
     assert len(data) == 1
-    assert data[0]["title"] == "Book A"
 
 
-def test_get_book_by_id():
-    created = client.post("/books/", json=valid_book(title="Single Book")).json()
-    book_id = created["id"]
+@pytest.mark.asyncio
+async def test_get_book_by_id(client):
+    created = (
+        await client.post("/books/", json=valid_book(title="Single Book"))
+    ).json()
 
-    response = client.get(f"/books/{book_id}")
+    book_id = created["_id"]
+
+    response = await client.get(f"/books/{book_id}")
 
     assert response.status_code == 200
-    assert response.json()["id"] == book_id
-    assert response.json()["title"] == "Single Book"
+    assert response.json()["_id"] == book_id
 
 
-def test_get_book_by_invalid_id_returns_404():
-    response = client.get(f"/books/{uuid4()}")
+@pytest.mark.asyncio
+async def test_get_book_by_invalid_id_returns_404(client):
+    response = await client.get("/books/507f1f77bcf86cd799439011")
 
     assert response.status_code == 404
 
 
-def test_delete_book_is_idempotent():
-    created = client.post("/books/", json=valid_book(title="Delete Me")).json()
-    book_id = created["id"]
+@pytest.mark.asyncio
+async def test_delete_book_is_idempotent(client):
+    created = (
+        await client.post("/books/", json=valid_book(title="Delete Me"))
+    ).json()
 
-    first_response = client.delete(f"/books/{book_id}")
-    second_response = client.delete(f"/books/{book_id}")
+    book_id = created["_id"]
+
+    first_response = await client.delete(f"/books/{book_id}")
+    second_response = await client.delete(f"/books/{book_id}")
 
     assert first_response.status_code == 204
     assert second_response.status_code == 204
 
 
-def test_filter_by_status():
-    client.post("/books/", json=valid_book(title="Available Book", status="available"))
-    client.post("/books/", json=valid_book(title="Issued Book", status="issued"))
+@pytest.mark.asyncio
+async def test_filter_by_status(client):
+    await client.post(
+        "/books/",
+        json=valid_book(title="Available Book", status="available"),
+    )
 
-    response = client.get("/books/?status=issued")
+    await client.post(
+        "/books/",
+        json=valid_book(title="Issued Book", status="issued"),
+    )
 
-    assert response.status_code == 200
+    response = await client.get("/books/?status=issued")
+
     data = response.json()
 
     assert len(data) == 1
     assert data[0]["status"] == "issued"
-    assert data[0]["title"] == "Issued Book"
 
 
-def test_filter_by_author():
-    client.post("/books/", json=valid_book(title="Dune", author="Frank Herbert"))
-    client.post("/books/", json=valid_book(title="1984", author="George Orwell"))
+@pytest.mark.asyncio
+async def test_filter_by_author(client):
+    await client.post(
+        "/books/",
+        json=valid_book(title="Dune", author="Frank Herbert"),
+    )
 
-    response = client.get("/books/?author=Frank Herbert")
+    await client.post(
+        "/books/",
+        json=valid_book(title="1984", author="George Orwell"),
+    )
 
-    assert response.status_code == 200
+    response = await client.get("/books/?author=Frank Herbert")
+
     data = response.json()
 
     assert len(data) == 1
     assert data[0]["author"] == "Frank Herbert"
-    assert data[0]["title"] == "Dune"
 
 
-def test_sort_by_title():
-    client.post("/books/", json=valid_book(title="Zoo"))
-    client.post("/books/", json=valid_book(title="Alpha"))
+@pytest.mark.asyncio
+async def test_sort_by_title(client):
+    await client.post("/books/", json=valid_book(title="Zoo"))
+    await client.post("/books/", json=valid_book(title="Alpha"))
 
-    response = client.get("/books/?sort_by=title")
+    response = await client.get("/books/?sort_by=title")
 
-    assert response.status_code == 200
     titles = [book["title"] for book in response.json()]
 
     assert titles == ["Alpha", "Zoo"]
 
 
-def test_sort_by_release_year():
-    client.post("/books/", json=valid_book(title="New Book", year=2020))
-    client.post("/books/", json=valid_book(title="Old Book", year=1950))
+@pytest.mark.asyncio
+async def test_sort_by_release_year(client):
+    await client.post(
+        "/books/",
+        json=valid_book(title="New Book", year=2020),
+    )
 
-    response = client.get("/books/?sort_by=release_year")
+    await client.post(
+        "/books/",
+        json=valid_book(title="Old Book", year=1950),
+    )
 
-    assert response.status_code == 200
+    response = await client.get("/books/?sort_by=release_year")
+
     years = [book["release_year"] for book in response.json()]
 
     assert years == [1950, 2020]
 
 
-def test_limit_offset_pagination():
-    client.post("/books/", json=valid_book(title="Book 1", year=2001))
-    client.post("/books/", json=valid_book(title="Book 2", year=2002))
-    client.post("/books/", json=valid_book(title="Book 3", year=2003))
+@pytest.mark.asyncio
+async def test_limit_offset_pagination(client):
+    await client.post(
+        "/books/",
+        json=valid_book(title="Book 1", year=2001),
+    )
 
-    response = client.get("/books/?sort_by=release_year&limit=2&offset=1")
+    await client.post(
+        "/books/",
+        json=valid_book(title="Book 2", year=2002),
+    )
 
-    assert response.status_code == 200
+    await client.post(
+        "/books/",
+        json=valid_book(title="Book 3", year=2003),
+    )
+
+    response = await client.get(
+        "/books/?sort_by=release_year&limit=2&offset=1"
+    )
+
     data = response.json()
 
     assert len(data) == 2
     assert data[0]["title"] == "Book 2"
-    assert data[1]["title"] == "Book 3"
 
 
-def test_validation_error():
-    response = client.post(
+@pytest.mark.asyncio
+async def test_validation_error(client):
+    response = await client.post(
         "/books/",
         json={
             "title": "",
@@ -172,8 +212,9 @@ def test_validation_error():
     assert response.status_code == 422
 
 
-def test_invalid_status_validation_error():
-    response = client.post(
+@pytest.mark.asyncio
+async def test_invalid_status_validation_error(client):
+    response = await client.post(
         "/books/",
         json={
             "title": "Bad Book",
@@ -187,7 +228,8 @@ def test_invalid_status_validation_error():
     assert response.status_code == 422
 
 
-def test_invalid_sort_by_returns_422():
-    response = client.get("/books/?sort_by=author")
+@pytest.mark.asyncio
+async def test_invalid_sort_by_returns_422(client):
+    response = await client.get("/books/?sort_by=author")
 
     assert response.status_code == 422

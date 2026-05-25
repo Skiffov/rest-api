@@ -1,54 +1,49 @@
-from uuid import UUID
+from pydantic_mongo import PydanticObjectId
 
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from models.book import Book
 from schemas.book import BookCreate, BookStatus
 
 
 async def get_books(
-    db: AsyncSession,
+    collection,
     status: BookStatus | None = None,
     author: str | None = None,
     sort_by: str | None = None,
     limit: int = 10,
     offset: int = 0,
 ):
-    query = select(Book)
+    query = {}
 
     if status is not None:
-        query = query.where(Book.status == status)
+        query["status"] = status.value
 
     if author is not None:
-        query = query.where(Book.author.ilike(author))
+        query["author"] = {"$regex": f"^{author}$", "$options": "i"}
+
+    cursor = collection.find(query)
 
     if sort_by == "title":
-        query = query.order_by(Book.title.asc())
+        cursor = cursor.sort("title", 1)
     elif sort_by == "release_year":
-        query = query.order_by(Book.release_year.asc())
+        cursor = cursor.sort("release_year", 1)
 
-    query = query.limit(limit).offset(offset)
+    cursor = cursor.skip(offset).limit(limit)
 
-    result = await db.execute(query)
-    return result.scalars().all()
-
-
-async def get_book_by_id(db: AsyncSession, book_id: UUID):
-    result = await db.execute(select(Book).where(Book.id == book_id))
-    return result.scalar_one_or_none()
+    return await cursor.to_list(length=limit)
 
 
-async def create_book(db: AsyncSession, book_data: BookCreate):
-    book = Book(**book_data.model_dump())
-
-    db.add(book)
-    await db.commit()
-    await db.refresh(book)
-
-    return book
+async def get_book_by_id(collection, book_id: PydanticObjectId):
+    return await collection.find_one({"_id": book_id})
 
 
-async def delete_book(db: AsyncSession, book_id: UUID) -> None:
-    await db.execute(delete(Book).where(Book.id == book_id))
-    await db.commit()
+async def create_book(collection, book_data: BookCreate):
+    book_dict = book_data.model_dump()
+    book_dict["status"] = book_data.status.value
+
+    result = await collection.insert_one(book_dict)
+
+    return await collection.find_one({"_id": result.inserted_id})
+
+
+async def delete_book(collection, book_id: PydanticObjectId) -> bool:
+    response = await collection.delete_one({"_id": book_id})
+    return response.deleted_count > 0
