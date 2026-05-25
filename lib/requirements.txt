@@ -1,4 +1,5 @@
-fastapi
-uvicorn
+Flask
+flask-restful
+flasgger
+pydantic
 pytest
-httpx

@@ -1,21 +1,16 @@
-from uuid import UUID, uuid4
-from schemas.book import BookCreate, BookStatus
+from uuid import uuid4
+
 from repository import book_repository
+from schemas.book import BookCreate
 
 
-async def get_books(
-    status: BookStatus | None = None,
-    author: str | None = None,
-    sort_by: str | None = None,
-) -> list[dict]:
-    books = await book_repository.get_all_books()
+def get_books(status=None, author=None, sort_by=None):
+    result = book_repository.get_all_books().copy()
 
-    result = books.copy()
-
-    if status is not None:
+    if status:
         result = [book for book in result if book["status"] == status]
 
-    if author is not None:
+    if author:
         result = [
             book for book in result
             if book["author"].lower() == author.lower()
@@ -23,23 +18,29 @@ async def get_books(
 
     if sort_by == "title":
         result.sort(key=lambda book: book["title"].lower())
-    elif sort_by == "release_year":
+
+    if sort_by == "release_year":
         result.sort(key=lambda book: book["release_year"])
 
     return result
 
 
-async def get_book(book_id: UUID) -> dict | None:
-    return await book_repository.get_book_by_id(book_id)
+def get_book(book_id: str):
+    return book_repository.get_book_by_id(book_id)
 
 
-async def create_book(book_data: BookCreate) -> dict:
+def create_book(data: dict):
+    book_data = BookCreate(**data)
+
     book = {
-        "id": uuid4(),
+        "id": str(uuid4()),
         **book_data.model_dump(),
     }
-    return await book_repository.add_book(book)
+
+    book["status"] = book_data.status.value
+
+    return book_repository.add_book(book)
 
 
-async def delete_book(book_id: UUID) -> None:
-    await book_repository.delete_book(book_id)
+def delete_book(book_id: str):
+    book_repository.delete_book(book_id)

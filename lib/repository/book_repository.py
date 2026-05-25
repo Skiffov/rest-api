@@ -1,28 +1,25 @@
-from typing import Any
-from uuid import UUID
 from models.book_storage import books
 
 
-async def get_all_books() -> list[dict[str, Any]]:
+def get_all_books():
     return books
 
 
-async def get_book_by_id(book_id: UUID) -> dict[str, Any] | None:
+def get_book_by_id(book_id: str):
     for book in books:
         if book["id"] == book_id:
             return book
     return None
 
 
-async def add_book(book: dict[str, Any]) -> dict[str, Any]:
+def add_book(book: dict):
     books.append(book)
     return book
 
 
-async def delete_book(book_id: UUID) -> None:
-    global books
+def delete_book(book_id: str):
     books[:] = [book for book in books if book["id"] != book_id]
 
 
-async def clear_books() -> None:
+def clear_books():
     books.clear()

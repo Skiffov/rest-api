@@ -1,5 +1,4 @@
 from enum import Enum
-from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -13,7 +12,7 @@ class BookCreate(BaseModel):
     author: str = Field(min_length=1, max_length=100)
     description: str = Field(min_length=1, max_length=1000)
     status: BookStatus
-    release_year: int = Field(ge=0, le=2100)
+    release_year: int = Field(ge=1000, le=2100)
 
     @field_validator("title", "author", "description")
     @classmethod
@@ -22,7 +21,3 @@ class BookCreate(BaseModel):
         if not value:
             raise ValueError("Field cannot be blank")
         return value
-
-
-class BookRead(BookCreate):
-    id: UUID
